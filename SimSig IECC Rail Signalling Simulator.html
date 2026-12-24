@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KINGSTON IECC — Rail Signalling Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-panel: #0c0f12;
+      --bg-surface: #141920;
+      --bg-elevated: #1c222b;
+      --border-dim: #2a323e;
+      --track-clear: #3f4856;
+      --track-route: #f1f5f9;
+      --track-occupied: #ef4444;
+      --sig-red: #ff2e2e;
+      --sig-yellow: #facc15;
+      --sig-green: #22c55e;
+      --accent-blue: #38bdf8;
+    }
+
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-panel);
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; }
+
+    /* Custom Scrollbar for Timetable & Logs */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0c0f12; }
+    ::-webkit-scrollbar-thumb { background: #2a323e; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    /* SVG Panel Aesthetics */
+    .iecc-svg {
+      background:
+        radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.025) 0%, transparent 70%),
+        linear-gradient(to right, rgba(255,255,255,0.015) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.015) 1px, transparent 1px),
+        #0c0f12;
+      background-size: 100% 100%, 40px 40px, 40px 40px, 100% 100%;
+    }
+
+    .track-base {
+      stroke-linecap: butt;
+      stroke-linejoin: round;
+      transition: stroke 0.15s ease;
+    }
+    .track-clear { stroke: var(--track-clear); }
+    .track-route { stroke: var(--track-route); filter: drop-shadow(0 0 3px rgba(241, 245, 249, 0.45)); }
+    .track-occupied { stroke: var(--track-occupied); filter: drop-shadow(0 0 5px rgba(239, 68, 68, 0.65)); }
+
+    @keyframes nxPulse {
+      0%, 100% { r: 12; opacity: 0.95; stroke-width: 2.5; }
+      50% { r: 18; opacity: 0.35; stroke-width: 1.5; }
+    }
+    .nx-pulse-ring {
+      fill: none;
+      stroke: #38bdf8;
+      animation: nxPulse 1s infinite ease-in-out;
+      pointer-events: none;
+    }
+
+    @keyframes trainHighlightPulse {
+      0%, 100% { stroke-opacity: 1; }
+      50% { stroke-opacity: 0.3; }
+    }
+    .berth-highlight rect {
+      stroke: #38bdf8 !important;
+      stroke-width: 2.5 !important;
+      animation: trainHighlightPulse 0.8s infinite ease-in-out;
+    }
+
+    @keyframes flashRed {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .spad-alert {
+      animation: flashRed 0.6s infinite;
+    }
+
+    .signal-group { cursor: pointer; }
+    .signal-group:hover .sig-hover-ring { opacity: 0.8; }
+    .point-btn { cursor: pointer; }
+    .point-btn:hover rect { fill: #253041; stroke: #64748b; }
+    .point-btn.locked { cursor: not-allowed; }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen bg-[#0c0f12] text-slate-200">
+
+  <!-- TOP CONTROL BAR -->
+  <header class="h-14 shrink-0 bg-[#141920] border-b border-[#2a323e] px-3 flex items-center justify-between gap-2 z-20">
+    <!-- Branding & Clock -->
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2">
+        <div class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]"></div>
+        <div class="leading-tight">
+          <div class="text-xs font-bold tracking-widest text-slate-100 uppercase">Kingston IECC</div>
+          <div class="text-[10px] text-slate-400 font-mono-tech">WEST REGION • SIMSIG</div>
+        </div>
+      </div>
+
+      <div class="h-7 w-px bg-[#2a323e] hidden sm:block"></div>
+
+      <!-- Sim Clock -->
+      <div class="bg-[#0c0f12] border border-[#2a323e] rounded px-2.5 py-1 flex items-center gap-2">
+        <span class="text-[10px] text-slate-400 uppercase font-semibold">TIME</span>
+        <span id="sim-clock" class="font-mono-tech text-sm font-bold text-amber-400 tracking-wider">08:00:00</span>
+      </div>
+
+      <!-- Play / Pause & Speed -->
+      <div class="flex items-center gap-1 bg-[#0c0f12] border border-[#2a323e] rounded p-0.5">
+        <button id="btn-play-pause" class="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 transition flex items-center gap-1">
+          <span id="play-icon">⏸</span>
+          <span id="play-label" class="hidden md:inline">PAUSE</span>
+        </button>
+        <div class="h-4 w-px bg-[#2a323e] mx-0.5"></div>
+        <button data-speed="1" class="speed-btn px-2 py-1 rounded text-xs font-mono-tech font-bold bg-sky-600/30 text-sky-300">1x</button>
+        <button data-speed="2" class="speed-btn px-2 py-1 rounded text-xs font-mono-tech text-slate-400 hover:text-slate-200">2x</button>
+        <button data-speed="4" class="speed-btn px-2 py-1 rounded text-xs font-mono-tech text-slate-400 hover:text-slate-200">4x</button>
+        <button data-speed="8" class="speed-btn px-2 py-1 rounded text-xs font-mono-tech text-slate-400 hover:text-slate-200">8x</button>
+      </div>
+    </div>
+
+    <!-- Center Mode Toggle -->
+    <div class="flex items-center gap-1 bg-[#0c0f12] border border-[#2a323e] rounded p-0.5">
+      <button id="mode-nx" class="px-2.5 py-1 rounded text-xs font-semibold bg-sky-600/30 text-sky-300 border border-sky-500/40 transition">
+        NX Route Set
+      </button>
+      <button id="mode-cancel" class="px-2.5 py-1 rounded text-xs font-semibold text-slate-400 hover:text-rose-300 border border-transparent transition">
+        Cancel Route
+      </button>
+    </div>
+
+    <!-- Performance Metrics & Audio -->
+    <div class="flex items-center gap-3">
+      <div class="hidden lg:flex items-center gap-3 bg-[#0c0f12] border border-[#2a323e] rounded px-3 py-1 text-xs font-mono-tech">
+        <div><span class="text-slate-400">ON-TIME:</span> <span id="stat-ontime" class="text-emerald-400 font-bold">100%</span></div>
+        <div class="w-px h-3.5 bg-[#2a323e]"></div>
+        <div><span class="text-slate-400">CLEARED:</span> <span id="stat-cleared" class="text-sky-400 font-bold">0</span></div>
+        <div class="w-px h-3.5 bg-[#2a323e]"></div>
+        <div><span class="text-slate-400">DELAY:</span> <span id="stat-delay" class="text-amber-400 font-bold">0m</span></div>
+      </div>
+
+      <button id="btn-audio" title="Toggle Relay & Bell Audio" class="p-1.5 px-2.5 rounded bg-[#0c0f12] border border-[#2a323e] text-xs font-semibold text-slate-300 hover:bg-[#1c222b] transition flex items-center gap-1.5">
+        <span id="audio-icon">🔊</span>
+        <span class="hidden sm:inline" id="audio-label">SFX</span>
+      </button>
+
+      <button id="btn-help" class="px-2.5 py-1.5 rounded bg-[#1c222b] border border-[#2a323e] text-xs font-semibold text-sky-300 hover:bg-[#253041] transition">
+        ? How to Play
+      </button>
+    </div>
+  </header>
+
+  <!-- SPAD / ALERT BANNER (Hidden unless active) -->
+  <div id="alert-banner" class="hidden shrink-0 bg-red-950/90 border-b border-red-500 px-4 py-1.5 flex items-center justify-between text-xs font-mono-tech text-red-200 z-20">
+    <div class="flex items-center gap-2">
+      <span class="spad-alert font-bold text-red-400">⚠ ALARM:</span>
+      <span id="alert-text">Signal Passed At Danger detected!</span>
+    </div>
+    <button id="btn-dismiss-alert" class="px-2 py-0.5 bg-red-900 hover:bg-red-800 rounded text-[11px] text-white">Acknowledge</button>
+  </div>
+
+  <!-- MAIN TRACK DIAGRAM AREA -->
+  <main class="flex-1 min-h-0 relative bg-[#0c0f12] flex flex-col items-center justify-center overflow-hidden p-1 sm:p-2">
+    <!-- Subtle Status Bar Overlay -->
+    <div class="absolute top-2.5 left-3 z-10 pointer-events-none flex items-center gap-2 text-[11px] font-mono-tech text-slate-400">
+      <span id="nx-status-pill" class="px-2 py-0.5 rounded bg-[#141920]/90 border border-[#2a323e]">
+        Click an entrance signal (e.g. S1) to set a route.
+      </span>
+    </div>
+
+    <div class="absolute top-2.5 right-3 z-10 hidden sm:flex items-center gap-3 text-[10px] font-mono-tech text-slate-400 bg-[#141920]/85 border border-[#2a323e] rounded px-2.5 py-1">
+      <span class="flex items-center gap-1"><i class="inline-block w-3 h-1 bg-[#3f4856]"></i> CLEAR</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-3 h-1 bg-[#f1f5f9]"></i> ROUTE SET</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-3 h-1 bg-[#ef4444]"></i> OCCUPIED</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-full bg-[#22c55e]"></i> G</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-full bg-[#facc15]"></i> Y/YY</span>
+      <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-full bg-[#ff2e2e]"></i> R</span>
+    </div>
+
+    <!-- Interactive IECC SVG Diagram -->
+    <svg id="iecc-diagram" class="iecc-svg w-full h-full max-w-[1440px] rounded-lg border border-[#1e2530]" viewBox="0 0 1200 380" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <filter id="glow-red" x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="2.5" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <filter id="glow-green" x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="2" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <filter id="glow-yellow" x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="2" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+
+      <!-- Layer 1: Static Architectural Labels & Platforms -->
+      <g id="layer-static">
+        <!-- Zone Headers -->
+        <text x="55" y="42" fill="#64748b" font-size="11" font-family="JetBrains Mono" font-weight="700" letter-spacing="1.5">◀ FROM WEST</text>
+        <text x="330" y="42" fill="#94a3b8" font-size="12" font-family="JetBrains Mono" font-weight="700" letter-spacing="1.5" text-anchor="middle">WEST JUNCTION</text>
+        <text x="600" y="38" fill="#e2e8f0" font-size="15" font-family="JetBrains Mono" font-weight="700" letter-spacing="3" text-anchor="middle">KINGSTON</text>
+        <text x="870" y="42" fill="#94a3b8" font-size="12" font-family="JetBrains Mono" font-weight="700" letter-spacing="1.5" text-anchor="middle">EAST JUNCTION</text>
+        <text x="1145" y="42" fill="#64748b" font-size="11" font-family="JetBrains Mono" font-weight="700" letter-spacing="1.5" text-anchor="end">FROM EAST ▶</text>
+
+        <!-- Direction Arrows -->
+        <text x="30" y="96" fill="#475569" font-size="10" font-family="JetBrains Mono">UP MAIN →</text>
+        <text x="1170" y="316" fill="#475569" font-size="10" font-family="JetBrains Mono" text-anchor="end">← DOWN MAIN</text>
+
+        <!-- Depot / North Loop indicator label -->
+        <text x="600" y="180" fill="#38bdf8" fill-opacity="0.7" font-size="9.5" font-family="JetBrains Mono" font-weight="600" text-anchor="middle" letter-spacing="1">NORTH LOOP • BIDIRECTIONAL</text>
+
+        <!-- Station Platform 1 (Up Main) -->
+        <rect x="490" y="76" width="220" height="22" rx="3" fill="#18202c" stroke="#334155" stroke-width="1"/>
+        <text x="600" y="91" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700" text-anchor="middle" letter-spacing="1.2">PLATFORM 1 (UP)</text>
+
+        <!-- Station Platform 2 (Bidirectional Center Loop) -->
+        <rect x="490" y="188" width="220" height="16" rx="3" fill="#18202c" stroke="#334155" stroke-width="1"/>
+        <text x="600" y="199.5" fill="#94a3b8" font-size="9.5" font-family="JetBrains Mono" font-weight="700" text-anchor="middle" letter-spacing="1">PLATFORM 2 (LOOP)</text>
+
+        <!-- Station Platform 3 (Down Main) -->
+        <rect x="490" y="308" width="220" height="22" rx="3" fill="#18202c" stroke="#334155" stroke-width="1"/>
+        <text x="600" y="323" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700" text-anchor="middle" letter-spacing="1.2">PLATFORM 3 (DOWN)</text>
+
+        <!-- Mileposts -->
+        <g fill="#334155" font-size="9" font-family="JetBrains Mono" text-anchor="middle">
+          <text x="150" y="362">MP 12.0</text>
+          <text x="350" y="362">MP 12.5</text>
+          <text x="600" y="362">MP 13.0</text>
+          <text x="850" y="362">MP 13.5</text>
+          <text x="1050" y="362">MP 14.0</text>
+        </g>
+
+        <!-- Subtle vertical guide lines -->
+        <line x1="490" y1="60" x2="490" y2="345" stroke="#1e293b" stroke-dasharray="3,4" stroke-width="1"/>
+        <line x1="710" y1="60" x2="710" y2="345" stroke="#1e293b" stroke-dasharray="3,4" stroke-width="1"/>
+      </g>
+
+      <!-- Layer 2: Track Circuits (Dynamically populated & styled) -->
+      <g id="layer-tracks"></g>
+
+      <!-- Layer 3: Point Blade Indicators & Interactive Point Buttons -->
+      <g id="layer-points"></g>
+
+      <!-- Layer 4: Signals -->
+      <g id="layer-signals"></g>
+
+      <!-- Layer 5: Headcode Berths & Trains -->
+      <g id="layer-berths"></g>
+
+      <!-- Layer 6: Dwell Countdowns / Departure Indicators -->
+      <g id="layer-dwell"></g>
+
+      <!-- Layer 7: NX Selection Pulse Overlay -->
+      <g id="layer-overlay"></g>
+    </svg>
+  </main>
+
+  <!-- BOTTOM PANEL: TIMETABLE & EVENT LOG -->
+  <section class="h-48 sm:h-52 shrink-0 bg-[#141920] border-t border-[#2a323e] flex flex-col md:flex-row overflow-hidden z-20">
+    <!-- Left: Live Timetable -->
+    <div class="flex-[1.6] min-w-0 flex flex-col border-b md:border-b-0 md:border-r border-[#2a323e]">
+      <div class="h-8 shrink-0 bg-[#10141a] border-b border-[#2a323e] px-3 flex items-center justify-between">
+        <span class="text-[11px] font-bold tracking-wider text-slate-300 uppercase">Live Timetable / Working</span>
+        <span class="text-[10px] font-mono-tech text-slate-500">Click row to highlight train</span>
+      </div>
+      <div class="flex-1 overflow-auto">
+        <table class="w-full text-left border-collapse text-xs font-mono-tech">
+          <thead class="sticky top-0 bg-[#141920] text-slate-400 text-[10px] uppercase border-b border-[#2a323e]">
+            <tr>
+              <th class="py-1.5 px-2.5">HC</th>
+              <th class="py-1.5 px-2">Route</th>
+              <th class="py-1.5 px-2">Sched</th>
+              <th class="py-1.5 px-2">Plat</th>
+              <th class="py-1.5 px-2">Dwell</th>
+              <th class="py-1.5 px-2.5">Status</th>
+            </tr>
+          </thead>
+          <tbody id="timetable-body" class="divide-y divide-[#1e2530]">
+            <!-- Populated by JS -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Right: Signaller Event Log -->
+    <div class="flex-1 min-w-0 flex flex-col bg-[#0f1318]">
+      <div class="h-8 shrink-0 bg-[#10141a] border-b border-[#2a323e] px-3 flex items-center justify-between">
+        <span class="text-[11px] font-bold tracking-wider text-slate-300 uppercase">Desk Log / Messages</span>
+        <button id="btn-clear-log" class="text-[10px] font-mono-tech text-slate-400 hover:text-slate-200">Clear</button>
+      </div>
+      <div id="event-log" class="flex-1 overflow-auto p-2 space-y-1 text-[11px] font-mono-tech">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW TO PLAY MODAL -->
+  <div id="help-modal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#141920] border border-[#2a323e] rounded-xl max-w-lg w-full shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 bg-[#10141a] border-b border-[#2a323e] flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-bold tracking-wider text-slate-100 uppercase">Kingston IECC — Signaller Briefing</h2>
+          <p class="text-[11px] text-slate-400 font-mono-tech">Entrance-Exit (NX) Panel Operations</p>
+        </div>
+        <button id="btn-close-help" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs text-slate-300 leading-relaxed">
+        <div class="p-3 rounded-lg bg-[#0c0f12] border border-[#2a323e] space-y-2">
+          <p class="font-semibold text-sky-400 uppercase tracking-wide text-[11px]">1. Setting Routes (NX Panel)</p>
+          <p>Click an <strong class="text-white">Entrance Signal</strong> (it will pulse blue), then click the next valid <strong class="text-white">Exit Signal</strong> ahead. The interlocking automatically checks for conflicts, throws & locks points, lights the track <strong class="text-white">white</strong>, and clears the signal.</p>
+        </div>
+        <div class="p-3 rounded-lg bg-[#0c0f12] border border-[#2a323e] space-y-2">
+          <p class="font-semibold text-amber-400 uppercase tracking-wide text-[11px]">2. Cancelling Routes & Points</p>
+          <p><strong class="text-white">Right-click</strong> any signal (or switch to <strong class="text-rose-400">Cancel Route</strong> mode) to cancel a set route before a train passes it. Click <strong class="text-white">P1 / P2 / P3 / P4</strong> labels to manually toggle unlocked points between <span class="font-mono-tech">N</span> (Normal) and <span class="font-mono-tech">R</span> (Reverse).</p>
+        </div>
+        <div class="p-3 rounded-lg bg-[#0c0f12] border border-[#2a323e] space-y-2">
+          <p class="font-semibold text-emerald-400 uppercase tracking-wide text-[11px]">3. Multi-Aspect Signals</p>
+          <div class="flex items-center gap-4 font-mono-tech text-[11px] pt-1">
+            <span><b class="text-red-400">● R</b> Stop</span>
+            <span><b class="text-yellow-400">● Y</b> Caution</span>
+            <span><b class="text-yellow-300">●● YY</b> Prelim</span>
+            <span><b class="text-emerald-400">● G</b> Proceed</span>
+          </div>
+          <p class="text-slate-400 pt-1">Use <strong class="text-white">Platform 2 (North Loop)</strong> to divert fast trains around stopping services or hold traffic during busy periods!</p>
+        </div>
+      </div>
+      <div class="px-5 py-3 bg-[#10141a] border-t border-[#2a323e] flex justify-end">
+        <button id="btn-start-sim" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold tracking-wide transition">
+          Take Control of Panel
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // AUDIO ENGINE (Web Audio API - Relay Clicks, Bells, Conflict Buzzers)
+    // =========================================================================
+    const AudioEngine = {
+      ctx: null,
+      enabled: true,
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) this.ctx = new AC();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+      },
+      relayClick(pitch = 1) {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(180 * pitch, now);
+        osc.frequency.exponentialRampToValueAtTime(60, now + 0.04);
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+        osc.connect(gain); gain.connect(this.ctx.destination);
+        osc.start(now); osc.stop(now + 0.05);
+      },
+      bell() {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, now);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+        osc.connect(gain); gain.connect(this.ctx.destination);
+        osc.start(now); osc.stop(now + 0.6);
+      },
+      buzzer() {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(145, now);
+        gain.gain.setValueAtTime(0.1, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc.connect(gain); gain.connect(this.ctx.destination);
+        osc.start(now); osc.stop(now + 0.3);
+      }
+    };
+
+    // =========================================================================
+    // TRACK TOPOLOGY & GEOMETRY (Y: Up=115, Loop=205, Down=295)
+    // =========================================================================
+    const Y_UP = 115;
+    const Y_LOOP = 205;
+    const Y_DOWN = 295;
+
+    // Track circuit segments (each has id, path d, length approx, and logical endpoints)
+    const SEGMENTS = {
+      // UP MAIN LINE (Left to Right)
+      'U1': { id: 'U1', d: `M 0,${Y_UP} L 190,${Y_UP}`, len: 190, dir: 'E' },
+      'U2': { id: 'U2', d: `M 190,${Y_UP} L 420,${Y_UP}`, len: 230, dir: 'E' },
+      'U3': { id: 'U3', d: `M 420,${Y_UP} L 760,${Y_UP}`, len: 340, dir: 'E', platform: 1 },
+      'U4': { id: 'U4', d: `M 760,${Y_UP} L 980,${Y_UP}`, len: 220, dir: 'E' },
+      'U5': { id: 'U5', d: `M 980,${Y_UP} L 1200,${Y_UP}`, len: 220, dir: 'E' },
+
+      // NORTH LOOP / PLATFORM 2 (Bidirectional)
+      'L1': { id: 'L1', d: `M 420,${Y_LOOP} L 760,${Y_LOOP}`, len: 340, dir: 'B', platform: 2 },
+
+      // DOWN MAIN LINE (Right to Left)
+      'D5': { id: 'D5', d: `M 1200,${Y_DOWN} L 980,${Y_DOWN}`, len: 220, dir: 'W' },
+      'D4': { id: 'D4', d: `M 980,${Y_DOWN} L 760,${Y_DOWN}`, len: 220, dir: 'W' },
+      'D3': { id: 'D3', d: `M 760,${Y_DOWN} L 420,${Y_DOWN}`, len: 340, dir: 'W', platform: 3 },
+      'D2': { id: 'D2', d: `M 420,${Y_DOWN} L 190,${Y_DOWN}`, len: 230, dir: 'W' },
+      'D1': { id: 'D1', d: `M 190,${Y_DOWN} L 0,${Y_DOWN}`, len: 190, dir: 'W' },
+
+      // CROSSOVERS (Points P1, P2, P3, P4)
+      // P1: West Up-to-Loop crossover
+      'X_P1': { id: 'X_P1', d: `M 270,${Y_UP} L 420,${Y_LOOP}`, len: 175, dir: 'E' },
+      // P2: West Down-to-Loop crossover
+      'X_P2': { id: 'X_P2', d: `M 270,${Y_DOWN} L 420,${Y_LOOP}`, len: 175, dir: 'W' },
+      // P3: East Loop-to-Up crossover
+      'X_P3': { id: 'X_P3', d: `M 760,${Y_LOOP} L 910,${Y_UP}`, len: 175, dir: 'E' },
+      // P4: East Loop-to-Down crossover
+      'X_P4': { id: 'X_P4', d: `M 760,${Y_LOOP} L 910,${Y_DOWN}`, len: 175, dir: 'W' },
+    };
+
+    // Points state
+    const POINTS = {
+      'P1': { id: 'P1', x: 270, y: Y_UP, btnX: 270, btnY: 84, state: 'N', lockedBy: null, dir: 'E', segNormal: 'U2', segReverse: 'X_P1' },
+      'P2': { id: 'P2', x: 270, y: Y_DOWN, btnX: 270, btnY: 326, state: 'N', lockedBy: null, dir: 'W', segNormal: 'D2', segReverse: 'X_P2' },
+      'P3': { id: 'P3', x: 910, y: Y_UP, btnX: 910, btnY: 84, state: 'N', lockedBy: null, dir: 'E', segNormal: 'U4', segReverse: 'X_P3' },
+      'P4': { id: 'P4', x: 910, y: Y_DOWN, btnX: 910, btnY: 326, state: 'N', lockedBy: null, dir: 'W', segNormal: 'D4', segReverse: 'X_P4' },
+    };
+
+    // Signals (S1 - S12)
+    const SIGNALS = {
+      // UP (Eastbound ->)
+      'S1':  { id: 'S1',  x: 185, y: Y_UP - 18,    dir: 'E', trackY: Y_UP,   pos: 190, aspect: 'R', routeSet: null, labelY: -12 },
+      'S3':  { id: 'S3',  x: 425, y: Y_UP - 18,    dir: 'E', trackY: Y_UP,   pos: 420, aspect: 'R', routeSet: null, labelY: -12 },
+      'S5':  { id: 'S5',  x: 755, y: Y_UP - 18,    dir: 'E', trackY: Y_UP,   pos: 760, aspect: 'R', routeSet: null, labelY: -12 },
+      'S7':  { id: 'S7',  x: 985, y: Y_UP - 18,    dir: 'E', trackY: Y_UP,   pos: 980, aspect: 'G', routeSet: null, auto: true, labelY: -12 },
+
+      // LOOP (Bidirectional)
+      'S9':  { id: 'S9',  x: 755, y: Y_LOOP - 18,  dir: 'E', trackY: Y_LOOP, pos: 760, aspect: 'R', routeSet: null, labelY: -12 },
+      'S10': { id: 'S10', x: 425, y: Y_LOOP + 18,  dir: 'W', trackY: Y_LOOP, pos: 420, aspect: 'R', routeSet: null, labelY: 20 },
+
+      // DOWN (Westbound <-)
+      'S2':  { id: 'S2',  x: 985, y: Y_DOWN + 18,  dir: 'W', trackY: Y_DOWN, pos: 980, aspect: 'R', routeSet: null, labelY: 20 },
+      'S4':  { id: 'S4',  x: 755, y: Y_DOWN + 18,  dir: 'W', trackY: Y_DOWN, pos: 760, aspect: 'R', routeSet: null, labelY: 20 },
+      'S6':  { id: 'S6',  x: 425, y: Y_DOWN + 18,  dir: 'W', trackY: Y_DOWN, pos: 420, aspect: 'R', routeSet: null, labelY: 20 },
+      'S8':  { id: 'S8',  x: 185, y: Y_DOWN + 18,  dir: 'W', trackY: Y_DOWN, pos: 190, aspect: 'G', routeSet: null, auto: true, labelY: 20 },
+    };
+
+    // Valid NX Routes definition
+    const ROUTES = [
+      // UP from S1
+      { id: 'S1-S3',  entry: 'S1', exit: 'S3',  segs: ['U2'],        points: { 'P1': 'N' }, dir: 'E', path: [{x:190,y:Y_UP},{x:420,y:Y_UP}] },
+      { id: 'S1-S9',  entry: 'S1', exit: 'S9',  segs: ['X_P1','L1'], points: { 'P1': 'R' }, dir: 'E', path: [{x:190,y:Y_UP},{x:270,y:Y_UP},{x:420,y:Y_LOOP},{x:760,y:Y_LOOP}] },
+      // UP from S3 (Plat 1)
+      { id: 'S3-S5',  entry: 'S3', exit: 'S5',  segs: ['U3'],        points: {},            dir: 'E', path: [{x:420,y:Y_UP},{x:760,y:Y_UP}] },
+      // UP from S5
+      { id: 'S5-S7',  entry: 'S5', exit: 'S7',  segs: ['U4'],        points: { 'P3': 'N' }, dir: 'E', path: [{x:760,y:Y_UP},{x:980,y:Y_UP}] },
+      // LOOP Eastbound from S9
+      { id: 'S9-S7',  entry: 'S9', exit: 'S7',  segs: ['X_P3'],      points: { 'P3': 'R' }, dir: 'E', path: [{x:760,y:Y_LOOP},{x:910,y:Y_UP},{x:980,y:Y_UP}] },
+
+      // DOWN from S2
+      { id: 'S2-S4',  entry: 'S2', exit: 'S4',  segs: ['D4'],        points: { 'P4': 'N' }, dir: 'W', path: [{x:980,y:Y_DOWN},{x:760,y:Y_DOWN}] },
+      { id: 'S2-S10', entry: 'S2', exit: 'S10', segs: ['X_P4','L1'], points: { 'P4': 'R' }, dir: 'W', path: [{x:980,y:Y_DOWN},{x:910,y:Y_DOWN},{x:760,y:Y_LOOP},{x:420,y:Y_LOOP}] },
+      // DOWN from S4 (Plat 3)
+      { id: 'S4-S6',  entry: 'S4', exit: 'S6',  segs: ['D3'],        points: {},            dir: 'W', path: [{x:760,y:Y_DOWN},{x:420,y:Y_DOWN}] },
+      // DOWN from S6
+      { id: 'S6-S8',  entry: 'S6', exit: 'S8',  segs: ['D2'],        points: { 'P2': 'N' }, dir: 'W', path: [{x:420,y:Y_DOWN},{x:190,y:Y_DOWN}] },
+      // LOOP Westbound from S10
+      { id: 'S10-S8', entry: 'S10', exit: 'S8', segs: ['X_P2'],      points: { 'P2': 'R' }, dir: 'W', path: [{x:420,y:Y_LOOP},{x:270,y:Y_DOWN},{x:190,y:Y_DOWN}] },
+    ];
+
+    // =========================================================================
+    // SIMULATION STATE
+    // =========================================================================
+    let simTimeSec = 8 * 3600; // 08:00:00
+    let isPaused = false;
+    let speedMult = 1;
+    let interactionMode = 'NX'; // 'NX' | 'CANCEL'
+    let selectedEntrySig = null;
+    let highlightedHeadcode = null;
+
+    let stats = { cleared: 0, onTime: 0, totalDelaySec: 0 };
+
+    // Initial live timetable
+    const TIMETABLE = [
+      { hc: '1A02', orig: 'WEST', dest: 'EAST', dir: 'E', schedSec: 8*3600 + 8,   plat: '1/2', dwell: 16, maxSpeed: 88, status: 'SCHEDULED', delaySec: 0 },
+      { hc: '2B14', orig: 'EAST', dest: 'WEST', dir: 'W', schedSec: 8*3600 + 18,  plat: '3/2', dwell: 18, maxSpeed: 76, status: 'SCHEDULED', delaySec: 0 },
+      { hc: '1F09', orig: 'WEST', dest: 'EAST', dir: 'E', schedSec: 8*3600 + 52,  plat: '1/2', dwell: 15, maxSpeed: 95, status: 'SCHEDULED', delaySec: 0 },
+      { hc: '5M21', orig: 'EAST', dest: 'WEST', dir: 'W', schedSec: 8*3600 + 75,  plat: '3/2', dwell: 14, maxSpeed: 68, status: 'SCHEDULED', delaySec: 0 },
+      { hc: '1C18', orig: 'WEST', dest: 'EAST', dir: 'E', schedSec: 8*3600 + 110, plat: '1/2', dwell: 20, maxSpeed: 90, status: 'SCHEDULED', delaySec: 0 },
+      { hc: '2H04', orig: 'EAST', dest: 'WEST', dir: 'W', schedSec: 8*3600 + 135, plat: '3/2', dwell: 16, maxSpeed: 78, status: 'SCHEDULED', delaySec: 0 },
+    ];
+
+    let trains = []; // Active trains on the panel
+    let segLockedBy = {}; // segId -> routeId
+    let segOccupiedBy = {}; // segId -> Set of headcodes
+
+    // =========================================================================
+    // LOGGING & UI HELPERS
+    // =========================================================================
+    function formatTime(sec) {
+      const s = Math.floor(sec) % 86400;
+      const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+      const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      return `${hh}:${mm}:${ss}`;
+    }
+
+    function addLog(msg, type = 'info') {
+      const el = document.getElementById('event-log');
+      const colors = {
+        info: 'text-slate-300',
+        route: 'text-sky-400',
+        train: 'text-emerald-400',
+        warn: 'text-amber-400',
+        error: 'text-rose-400 font-bold'
+      };
+      const row = document.createElement('div');
+      row.className = 'flex gap-2 leading-snug';
+      row.innerHTML = `<span class="text-slate-500 shrink-0">[${formatTime(simTimeSec)}]</span><span class="${colors[type] || colors.info}">${msg}</span>`;
+      el.prepend(row);
+      while (el.children.length > 60) el.removeChild(el.lastChild);
+    }
+
+    function showAlert(msg) {
+      document.getElementById('alert-text').textContent = msg;
+      document.getElementById('alert-banner').classList.remove('hidden');
+      AudioEngine.buzzer();
+      addLog(msg, 'error');
+    }
+
+    function updateStatusPill(msg) {
+      document.getElementById('nx-status-pill').textContent = msg;
+    }
+
+    // =========================================================================
+    // INTERLOCKING & ROUTE LOGIC
+    // =========================================================================
+    function getRoute(entryId, exitId) {
+      return ROUTES.find(r => r.entry === entryId && r.exit === exitId);
+    }
+
+    function isSegOccupied(segId) {
+      return segOccupiedBy[segId] && segOccupiedBy[segId].size > 0;
+    }
+
+    function setRoute(entryId, exitId) {
+      const route = getRoute(entryId, exitId);
+      if (!route) {
+        AudioEngine.buzzer();
+        addLog(`Invalid route: ${entryId} → ${exitId}`, 'warn');
+        updateStatusPill(`No valid path from ${entryId} to ${exitId}.`);
+        return false;
+      }
+
+      // Check if entry signal already has a route
+      if (SIGNALS[entryId].routeSet) {
+        AudioEngine.buzzer();
+        addLog(`Route rejected: ${entryId} already has a route set.`, 'warn');
+        return false;
+      }
+
+      // Check track occupancy & conflicting route locks
+      for (const segId of route.segs) {
+        if (isSegOccupied(segId)) {
+          AudioEngine.buzzer();
+          addLog(`Route blocked: Track ${segId} is OCCUPIED.`, 'error');
+          updateStatusPill(`Blocked: Track circuit ${segId} occupied.`);
+          return false;
+        }
+        if (segLockedBy[segId]) {
+          AudioEngine.buzzer();
+          addLog(`Route conflict: Track ${segId} locked by ${segLockedBy[segId]}.`, 'error');
+          updateStatusPill(`Conflict with route ${segLockedBy[segId]}.`);
+          return false;
+        }
+      }
+
+      // Check required points
+      for (const [ptId, reqState] of Object.entries(route.points)) {
+        const pt = POINTS[ptId];
+        if (pt.lockedBy && pt.state !== reqState) {
+          AudioEngine.buzzer();
+          addLog(`Route conflict: Point ${ptId} locked by ${pt.lockedBy}.`, 'error');
+          return false;
+        }
+      }
+
+      // Lock points & set their state
+      for (const [ptId, reqState] of Object.entries(route.points)) {
+        const pt = POINTS[ptId];
+        pt.state = reqState;
+        pt.lockedBy = route.id;
+      }
+
+      // Lock segments
+      for (const segId of route.segs) {
+        segLockedBy[segId] = route.id;
+      }
+
+      SIGNALS[entryId].routeSet = route;
+      AudioEngine.relayClick(1.15);
+      addLog(`Route SET: ${route.entry} → ${route.exit}`, 'route');
+      updateStatusPill(`Route ${route.entry} → ${route.exit} locked and cleared.`);
+      recomputeSignals();
+      renderDiagram();
+      return true;
+    }
+
+    function cancelRoute(entryId) {
+      const sig = SIGNALS[entryId];
+      if (!sig || !sig.routeSet) return;
+      const route = sig.routeSet;
+
+      // Release locks
+      for (const segId of route.segs) {
+        if (segLockedBy[segId] === route.id) delete segLockedBy[segId];
+      }
+      for (const ptId of Object.keys(route.points)) {
+        if (POINTS[ptId].lockedBy === route.id) POINTS[ptId].lockedBy = null;
+      }
+      sig.routeSet = null;
+      sig.aspect = 'R';
+      AudioEngine.relayClick(0.75);
+      addLog(`Route CANCELLED: ${route.entry} → ${route.exit}`, 'warn');
+      updateStatusPill(`Route ${route.entry} → ${route.exit} cancelled.`);
+      recomputeSignals();
+      renderDiagram();
+    }
+
+    function togglePoint(ptId) {
+      const pt = POINTS[ptId];
+      if (!pt) return;
+      if (pt.lockedBy) {
+        AudioEngine.buzzer();
+        addLog(`Cannot throw ${ptId}: Locked by route ${pt.lockedBy}.`, 'error');
+        return;
+      }
+      if (isSegOccupied(pt.segNormal) || isSegOccupied(pt.segReverse)) {
+        AudioEngine.buzzer();
+        addLog(`Cannot throw ${ptId}: Track circuit occupied.`, 'error');
+        return;
+      }
+      pt.state = pt.state === 'N' ? 'R' : 'N';
+      AudioEngine.relayClick(pt.state === 'N' ? 1.0 : 0.9);
+      addLog(`Point ${ptId} set to ${pt.state === 'N' ? 'NORMAL' : 'REVERSE'}.`, 'info');
+      renderDiagram();
+    }
+
+    // 4-Aspect Signalling Calculation (R / Y / YY / G)
+    function recomputeSignals() {
+      // Auto exit signals stay Green unless exit segment occupied
+      SIGNALS['S7'].aspect = isSegOccupied('U5') ? 'R' : 'G';
+      SIGNALS['S8'].aspect = isSegOccupied('D1') ? 'R' : 'G';
+
+      // Controlled signals depend on routeSet and next signal ahead
+      // Process roughly from exit backwards
+      const order = ['S5','S9','S6','S10','S3','S4','S1','S2'];
+      for (const id of order) {
+        const sig = SIGNALS[id];
+        if (!sig.routeSet) {
+          sig.aspect = 'R';
+          continue;
+        }
+        // If any segment in route is occupied, drop to Red
+        if (sig.routeSet.segs.some(s => isSegOccupied(s))) {
+          sig.aspect = 'R';
+          continue;
+        }
+        const nextSig = SIGNALS[sig.routeSet.exit];
+        if (!nextSig || nextSig.aspect === 'R') sig.aspect = 'Y';
+        else if (nextSig.aspect === 'Y') sig.aspect = 'YY';
+        else sig.aspect = 'G';
+      }
+    }
+
+    // =========================================================================
+    // TRAIN SPAWNING & REAL-TIME PHYSICS
+    // =========================================================================
+    function spawnTrain(entry) {
+      entry.status = 'APPROACHING';
+      const isEast = entry.dir === 'E';
+      const startX = isEast ? 20 : 1180;
+      const startY = isEast ? Y_UP : Y_DOWN;
+      const t = {
+        hc: entry.hc,
+        dir: entry.dir,
+        x: startX,
+        y: startY,
+        len: 54,
+        speed: entry.maxSpeed * 0.65,
+        maxSpeed: entry.maxSpeed,
+        dwellRemaining: entry.dwell,
+        dwelled: false,
+        dwelling: false,
+        targetSegs: isEast ? ['U1'] : ['D5'],
+        currentRoute: null,
+        ttEntry: entry,
+        waitDelayAcc: 0
+      };
+      trains.push(t);
+      AudioEngine.bell();
+      addLog(`Train ${t.hc} entered panel from ${entry.orig}.`, 'train');
+    }
+
+    function updateOccupancy() {
+      segOccupiedBy = {};
+      const mark = (segId, hc) => {
+        if (!segOccupiedBy[segId]) segOccupiedBy[segId] = new Set();
+        segOccupiedBy[segId].add(hc);
+      };
+
+      for (const t of trains) {
+        const minX = t.dir === 'E' ? t.x - t.len : t.x;
+        const maxX = t.dir === 'E' ? t.x : t.x + t.len;
+
+        if (Math.abs(t.y - Y_UP) < 12) {
+          if (maxX >= 0   && minX <= 190)  mark('U1', t.hc);
+          if (maxX >= 190 && minX <= 420)  mark('U2', t.hc);
+          if (maxX >= 420 && minX <= 760)  mark('U3', t.hc);
+          if (maxX >= 760 && minX <= 980)  mark('U4', t.hc);
+          if (maxX >= 980 && minX <= 1200) mark('U5', t.hc);
+        } else if (Math.abs(t.y - Y_DOWN) < 12) {
+          if (maxX >= 980 && minX <= 1200) mark('D5', t.hc);
+          if (maxX >= 760 && minX <= 980)  mark('D4', t.hc);
+          if (maxX >= 420 && minX <= 760)  mark('D3', t.hc);
+          if (maxX >= 190 && minX <= 420)  mark('D2', t.hc);
+          if (maxX >= 0   && minX <= 190)  mark('D1', t.hc);
+        } else if (Math.abs(t.y - Y_LOOP) < 12) {
+          if (maxX >= 420 && minX <= 760)  mark('L1', t.hc);
+        } else {
+          // On a crossover curve
+          if (t.x < 600) mark(t.dir === 'E' ? 'X_P1' : 'X_P2', t.hc);
+          else mark(t.dir === 'E' ? 'X_P3' : 'X_P4', t.hc);
+        }
+      }
+    }
+
+    function releaseRouteLocksBehind(t) {
+      if (!t.currentRoute) return;
+      const r = t.currentRoute;
+      const endX = r.path[r.path.length - 1].x;
+      const passed = t.dir === 'E' ? (t.x - t.len > endX + 10) : (t.x + t.len < endX - 10);
+      if (passed) {
+        for (const segId of r.segs) {
+          if (segLockedBy[segId] === r.id) delete segLockedBy[segId];
+        }
+        for (const ptId of Object.keys(r.points)) {
+          if (POINTS[ptId].lockedBy === r.id) POINTS[ptId].lockedBy = null;
+        }
+        if (SIGNALS[r.entry].routeSet && SIGNALS[r.entry].routeSet.id === r.id) {
+          SIGNALS[r.entry].routeSet = null;
+        }
+        t.currentRoute = null;
+      }
+    }
+
+    function getNearestSignalAhead(t) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const sig of Object.values(SIGNALS)) {
+        if (sig.dir !== t.dir) continue;
+        if (Math.abs(sig.trackY - t.y) > 15) continue;
+        const d = t.dir === 'E' ? (sig.pos - t.x) : (t.x - sig.pos);
+        if (d >= -4 && d < bestDist) {
+          bestDist = d;
+          best = { sig, dist: d };
+        }
+      }
+      return best;
+    }
+
+    function stepSimulation(dt) {
+      simTimeSec += dt;
+
+      // Spawn scheduled trains
+      for (const entry of TIMETABLE) {
+        if (entry.status === 'SCHEDULED' && simTimeSec >= entry.schedSec) {
+          spawnTrain(entry);
+        }
+      }
+
+      // Move active trains
+      const toRemove = [];
+      for (const t of trains) {
+        // Dwelling at station platform (x between 570 and 630)
+        const inStationZone = Math.abs(t.x - 600) < 35;
+        if (!t.dwelled && inStationZone && !t.dwelling) {
+          t.dwelling = true;
+          t.speed = 0;
+          t.ttEntry.status = 'DWELLING';
+          addLog(`${t.hc} arrived at KINGSTON Plat ${Math.abs(t.y - Y_UP) < 15 ? 1 : (Math.abs(t.y - Y_LOOP) < 15 ? 2 : 3)}.`, 'train');
+        }
+
+        if (t.dwelling) {
+          t.dwellRemaining -= dt;
+          if (t.dwellRemaining <= 0) {
+            t.dwelling = false;
+            t.dwelled = true;
+            t.ttEntry.status = 'READY / DEP';
+            addLog(`${t.hc} ready to depart KINGSTON.`, 'info');
+          }
+          continue;
+        }
+
+        // Check nearest signal ahead
+        const ahead = getNearestSignalAhead(t);
+        let targetSpeed = t.maxSpeed;
+
+        if (ahead) {
+          if (ahead.sig.aspect === 'R') {
+            if (ahead.dist < 14) {
+              targetSpeed = 0;
+              if (t.speed < 2) {
+                t.waitDelayAcc += dt;
+                if (t.waitDelayAcc > 10) {
+                  t.ttEntry.delaySec += dt;
+                  t.ttEntry.status = 'HELD AT RED';
+                }
+              }
+            } else if (ahead.dist < 110) {
+              targetSpeed = Math.min(targetSpeed, ahead.dist * 0.55);
+            }
+          } else if (ahead.sig.aspect === 'Y') {
+            targetSpeed = Math.min(targetSpeed, 42);
+          } else if (ahead.sig.aspect === 'YY') {
+            targetSpeed = Math.min(targetSpeed, 64);
+          }
+
+          // Crossing a cleared signal: latch its route onto the train
+          if (ahead.dist <= 4 && ahead.sig.aspect !== 'R' && ahead.sig.routeSet) {
+            t.currentRoute = ahead.sig.routeSet;
+            ahead.sig.aspect = 'R';
+            t.ttEntry.status = 'PROCEEDING';
+          }
+        }
+
+        // Smooth acceleration / braking
+        const accel = targetSpeed > t.speed ? 28 : 55;
+        if (Math.abs(targetSpeed - t.speed) < accel * dt) t.speed = targetSpeed;
+        else t.speed += Math.sign(targetSpeed - t.speed) * accel * dt;
+
+        const dx = t.speed * dt;
+        t.x += (t.dir === 'E' ? dx : -dx);
+
+        // Interpolate Y along crossover routes
+        if (t.currentRoute) {
+          const r = t.currentRoute;
+          if (r.id === 'S1-S9' && t.x >= 270 && t.x <= 420) {
+            t.y = Y_UP + ((t.x - 270) / 150) * (Y_LOOP - Y_UP);
+          } else if (r.id === 'S1-S9' && t.x > 420) {
+            t.y = Y_LOOP;
+          } else if (r.id === 'S9-S7' && t.x >= 760 && t.x <= 910) {
+            t.y = Y_LOOP - ((t.x - 760) / 150) * (Y_LOOP - Y_UP);
+          } else if (r.id === 'S9-S7' && t.x > 910) {
+            t.y = Y_UP;
+          } else if (r.id === 'S2-S10' && t.x <= 910 && t.x >= 760) {
+            t.y = Y_DOWN - ((910 - t.x) / 150) * (Y_DOWN - Y_LOOP);
+          } else if (r.id === 'S2-S10' && t.x < 760) {
+            t.y = Y_LOOP;
+          } else if (r.id === 'S10-S8' && t.x <= 420 && t.x >= 270) {
+            t.y = Y_LOOP + ((420 - t.x) / 150) * (Y_DOWN - Y_LOOP);
+          } else if (r.id === 'S10-S8' && t.x < 270) {
+            t.y = Y_DOWN;
+          }
+        }
+
+        releaseRouteLocksBehind(t);
+
+        // Check exit from panel
+        if (t.x > 1240 || t.x < -40) {
+          toRemove.push(t);
+          t.ttEntry.status = 'CLEARED';
+          stats.cleared++;
+          if (t.ttEntry.delaySec < 30) stats.onTime++;
+          stats.totalDelaySec += t.ttEntry.delaySec;
+          addLog(`Train ${t.hc} cleared panel to ${t.ttEntry.dest}.`, 'train');
+        }
+      }
+
+      if (toRemove.length) trains = trains.filter(t => !toRemove.includes(t));
+
+      updateOccupancy();
+      recomputeSignals();
+    }
+
+    // =========================================================================
+    // SVG RENDERING
+    // =========================================================================
+    function svgEl(tag, attrs = {}) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    }
+
+    function renderDiagram() {
+      const layerTracks = document.getElementById('layer-tracks');
+      const layerPoints = document.getElementById('layer-points');
+      const layerSignals = document.getElementById('layer-signals');
+      const layerBerths = document.getElementById('layer-berths');
+      const layerDwell = document.getElementById('layer-dwell');
+      const layerOverlay = document.getElementById('layer-overlay');
+
+      layerTracks.innerHTML = '';
+      layerPoints.innerHTML = '';
+      layerSignals.innerHTML = '';
+      layerBerths.innerHTML = '';
+      layerDwell.innerHTML = '';
+      layerOverlay.innerHTML = '';
+
+      // 1. Track Circuits
+      for (const seg of Object.values(SEGMENTS)) {
+        const occ = isSegOccupied(seg.id);
+        const locked = Boolean(segLockedBy[seg.id]);
+        const cls = occ ? 'track-occupied' : (locked ? 'track-route' : 'track-clear');
+        layerTracks.appendChild(svgEl('path', {
+          d: seg.d,
+          fill: 'none',
+          'stroke-width': occ ? 6.5 : 5.5,
+          class: `track-base ${cls}`
+        }));
+      }
+
+      // 2. Points (Buttons + Normal/Reverse indicator)
+      for (const pt of Object.values(POINTS)) {
+        const g = svgEl('g', {
+          class: `point-btn ${pt.lockedBy ? 'locked' : ''}`,
+          transform: `translate(${pt.btnX}, ${pt.btnY})`
+        });
+        g.addEventListener('click', () => togglePoint(pt.id));
+
+        const rect = svgEl('rect', {
+          x: -24, y: -11, width: 48, height: 22, rx: 4,
+          fill: pt.lockedBy ? '#1a2332' : '#141920',
+          stroke: pt.lockedBy ? '#38bdf8' : '#334155',
+          'stroke-width': pt.lockedBy ? 1.5 : 1
+        });
+        const text = svgEl('text', {
+          x: 0, y: 3.5,
+          fill: pt.state === 'R' ? '#facc15' : '#e2e8f0',
+          'font-size': 10, 'font-family': 'JetBrains Mono', 'font-weight': 700,
+          'text-anchor': 'middle'
+        });
+        text.textContent = `${pt.id}:${pt.state}`;
+        g.appendChild(rect); g.appendChild(text);
+        layerPoints.appendChild(g);
+      }
+
+      // 3. Signals (R / Y / YY / G)
+      for (const sig of Object.values(SIGNALS)) {
+        const g = svgEl('g', {
+          class: 'signal-group',
+          transform: `translate(${sig.x}, ${sig.y})`
+        });
+
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onSignalClick(sig.id);
+        });
+        g.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          cancelRoute(sig.id);
+        });
+
+        // Hover ring
+        g.appendChild(svgEl('circle', {
+          r: 13, fill: 'transparent', stroke: '#38bdf8', 'stroke-width': 1.2,
+          opacity: 0, class: 'sig-hover-ring'
+        }));
+
+        // Signal Housing
+        g.appendChild(svgEl('circle', {
+          r: 9, fill: '#0b0e12', stroke: '#475569', 'stroke-width': 1.5
+        }));
+
+        // Aspect lights
+        const aspectColor = sig.aspect === 'G' ? '#22c55e' : (sig.aspect === 'R' ? '#ff2e2e' : '#facc15');
+        const filter = sig.aspect === 'G' ? 'url(#glow-green)' : (sig.aspect === 'R' ? 'url(#glow-red)' : 'url(#glow-yellow)');
+
+        if (sig.aspect === 'YY') {
+          g.appendChild(svgEl('circle', { cx: 0, cy: -3.2, r: 2.6, fill: '#facc15', filter }));
+          g.appendChild(svgEl('circle', { cx: 0, cy:  3.2, r: 2.6, fill: '#facc15', filter }));
+        } else {
+          g.appendChild(svgEl('circle', { cx: 0, cy: 0, r: 4.5, fill: aspectColor, filter }));
+        }
+
+        // Signal ID Label
+        const lbl = svgEl('text', {
+          x: 0, y: sig.labelY,
+          fill: sig.routeSet ? '#f8fafc' : '#94a3b8',
+          'font-size': 10, 'font-family': 'JetBrains Mono', 'font-weight': 700,
+          'text-anchor': 'middle'
+        });
+        lbl.textContent = sig.id;
+        g.appendChild(lbl);
+
+        layerSignals.appendChild(g);
+      }
+
+      // 4. NX Selection Pulse Ring
+      if (selectedEntrySig) {
+        const s = SIGNALS[selectedEntrySig];
+        layerOverlay.appendChild(svgEl('circle', {
+          cx: s.x, cy: s.y, r: 12, class: 'nx-pulse-ring'
+        }));
+      }
+
+      // 5. Trains / Headcode Berths
+      for (const t of trains) {
+        const g = svgEl('g', {
+          class: highlightedHeadcode === t.hc ? 'berth-highlight' : '',
+          transform: `translate(${t.x + (t.dir === 'E' ? -27 : 27)}, ${t.y})`
+        });
+        g.addEventListener('click', () => {
+          highlightedHeadcode = highlightedHeadcode === t.hc ? null : t.hc;
+          renderTimetable();
+        });
+
+        g.appendChild(svgEl('rect', {
+          x: -25, y: -11, width: 50, height: 22, rx: 3,
+          fill: '#0c0f12',
+          stroke: t.dwelling ? '#facc15' : '#ef4444',
+          'stroke-width': 1.8
+        }));
+
+        const txt = svgEl('text', {
+          x: 0, y: 4,
+          fill: '#f8fafc',
+          'font-size': 11, 'font-family': 'JetBrains Mono', 'font-weight': 700,
+          'text-anchor': 'middle'
+        });
+        txt.textContent = t.hc;
+        g.appendChild(txt);
+
+        layerBerths.appendChild(g);
+
+        // Dwell countdown pill
+        if (t.dwelling) {
+          const dg = svgEl('g', { transform: `translate(${t.x + (t.dir === 'E' ? -27 : 27)}, ${t.y - 22})` });
+          dg.appendChild(svgEl('rect', { x: -20, y: -8, width: 40, height: 15, rx: 3, fill: '#422006', stroke: '#facc15', 'stroke-width': 0.8 }));
+          const dtTxt = svgEl('text', { x: 0, y: 3, fill: '#fde047', 'font-size': 9, 'font-family': 'JetBrains Mono', 'font-weight': 700, 'text-anchor': 'middle' });
+          dtTxt.textContent = `DEP ${Math.ceil(t.dwellRemaining)}s`;
+          dg.appendChild(dtTxt);
+          layerDwell.appendChild(dg);
+        }
+      }
+    }
+
+    function onSignalClick(sigId) {
+      if (interactionMode === 'CANCEL') {
+        cancelRoute(sigId);
+        return;
+      }
+
+      if (!selectedEntrySig) {
+        selectedEntrySig = sigId;
+        AudioEngine.relayClick(1.3);
+        updateStatusPill(`Entry ${sigId} selected — click a valid Exit signal.`);
+        renderDiagram();
+      } else if (selectedEntrySig === sigId) {
+        selectedEntrySig = null;
+        updateStatusPill('Selection cleared.');
+        renderDiagram();
+      } else {
+        setRoute(selectedEntrySig, sigId);
+        selectedEntrySig = null;
+        renderDiagram();
+      }
+    }
+
+    function renderTimetable() {
+      const tbody = document.getElementById('timetable-body');
+      tbody.innerHTML = '';
+      for (const e of TIMETABLE) {
+        const tr = document.createElement('tr');
+        const active = highlightedHeadcode === e.hc;
+        tr.className = `cursor-pointer hover:bg-[#1c222b] transition ${active ? 'bg-sky-950/60' : ''}`;
+        tr.addEventListener('click', () => {
+          highlightedHeadcode = highlightedHeadcode === e.hc ? null : e.hc;
+          renderTimetable();
+          renderDiagram();
+        });
+
+        const stColor =
+          e.status === 'CLEARED' ? 'text-emerald-400' :
+          e.status === 'DWELLING' ? 'text-amber-300' :
+          e.status === 'HELD AT RED' ? 'text-rose-400 font-bold' :
+          e.status === 'APPROACHING' || e.status === 'PROCEEDING' ? 'text-sky-400' : 'text-slate-400';
+
+        tr.innerHTML = `
+          <td class="py-1.5 px-2.5 font-bold text-slate-100">${e.hc}</td>
+          <td class="py-1.5 px-2 text-slate-300">${e.orig}→${e.dest}</td>
+          <td class="py-1.5 px-2 text-slate-400">${formatTime(e.schedSec)}</td>
+          <td class="py-1.5 px-2 text-slate-300">${e.plat}</td>
+          <td class="py-1.5 px-2 text-slate-400">${e.dwell}s</td>
+          <td class="py-1.5 px-2.5 ${stColor}">${e.status}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      // Stats
+      document.getElementById('stat-cleared').textContent = stats.cleared;
+      const onTimePct = stats.cleared === 0 ? 100 : Math.round((stats.onTime / stats.cleared) * 100);
+      document.getElementById('stat-ontime').textContent = `${onTimePct}%`;
+      document.getElementById('stat-delay').textContent = `${Math.floor(stats.totalDelaySec / 60)}m`;
+    }
+
+    // =========================================================================
+    // EVENT LISTENERS & MAIN LOOP
+    // =========================================================================
+    document.getElementById('btn-play-pause').addEventListener('click', () => {
+      isPaused = !isPaused;
+      document.getElementById('play-icon').textContent = isPaused ? '▶' : '⏸';
+      document.getElementById('play-label').textContent = isPaused ? 'PLAY' : 'PAUSE';
+    });
+
+    document.querySelectorAll('.speed-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        speedMult = Number(btn.dataset.speed);
+        document.querySelectorAll('.speed-btn').forEach(b => {
+          b.className = 'speed-btn px-2 py-1 rounded text-xs font-mono-tech text-slate-400 hover:text-slate-200';
+        });
+        btn.className = 'speed-btn px-2 py-1 rounded text-xs font-mono-tech font-bold bg-sky-600/30 text-sky-300';
+      });
+    });
+
+    document.getElementById('mode-nx').addEventListener('click', () => {
+      interactionMode = 'NX';
+      selectedEntrySig = null;
+      document.getElementById('mode-nx').className = 'px-2.5 py-1 rounded text-xs font-semibold bg-sky-600/30 text-sky-300 border border-sky-500/40 transition';
+      document.getElementById('mode-cancel').className = 'px-2.5 py-1 rounded text-xs font-semibold text-slate-400 hover:text-rose-300 border border-transparent transition';
+      updateStatusPill('NX Route Set mode active.');
+      renderDiagram();
+    });
+
+    document.getElementById('mode-cancel').addEventListener('click', () => {
+      interactionMode = 'CANCEL';
+      selectedEntrySig = null;
+      document.getElementById('mode-cancel').className = 'px-2.5 py-1 rounded text-xs font-semibold bg-rose-600/30 text-rose-300 border border-rose-500/40 transition';
+      document.getElementById('mode-nx').className = 'px-2.5 py-1 rounded text-xs font-semibold text-slate-400 hover:text-sky-300 border border-transparent transition';
+      updateStatusPill('Cancel Route mode: click a signal to cancel its route.');
+      renderDiagram();
+    });
+
+    document.getElementById('btn-audio').addEventListener('click', () => {
+      AudioEngine.enabled = !AudioEngine.enabled;
+      document.getElementById('audio-icon').textContent = AudioEngine.enabled ? '🔊' : '🔇';
+    });
+
+    document.getElementById('btn-clear-log').addEventListener('click', () => {
+      document.getElementById('event-log').innerHTML = '';
+    });
+
+    document.getElementById('btn-dismiss-alert').addEventListener('click', () => {
+      document.getElementById('alert-banner').classList.add('hidden');
+    });
+
+    const helpModal = document.getElementById('help-modal');
+    const closeHelp = () => { helpModal.classList.add('hidden'); AudioEngine.init(); };
+    document.getElementById('btn-help').addEventListener('click', () => helpModal.classList.remove('hidden'));
+    document.getElementById('btn-close-help').addEventListener('click', closeHelp);
+    document.getElementById('btn-start-sim').addEventListener('click', closeHelp);
+
+    // Clicking empty SVG clears NX selection
+    document.getElementById('iecc-diagram').addEventListener('click', () => {
+      if (selectedEntrySig) {
+        selectedEntrySig = null;
+        renderDiagram();
+      }
+    });
+
+    let lastTs = performance.now();
+    let uiTimer = 0;
+
+    function loop(now) {
+      const rawDt = Math.min((now - lastTs) / 1000, 0.05);
+      lastTs = now;
+
+      if (!isPaused) {
+        stepSimulation(rawDt * speedMult);
+      }
+
+      document.getElementById('sim-clock').textContent = formatTime(simTimeSec);
+      renderDiagram();
+
+      uiTimer += rawDt;
+      if (uiTimer > 0.25) {
+        uiTimer = 0;
+        renderTimetable();
+      }
+      requestAnimationFrame(loop);
+    }
+
+    window.onload = function () {
+      addLog('KINGSTON IECC panel initialised. All signals at Danger.', 'info');
+      addLog('Tip: Set S1 → S3 and S2 → S4 to prepare for initial traffic.', 'route');
+      recomputeSignals();
+      renderDiagram();
+      renderTimetable();
+      requestAnimationFrame(loop);
+    };
+  })();
+  </script>
+</body>
+</html>
